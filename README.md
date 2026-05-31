@@ -20,3 +20,15 @@ payload: 64 little-endian uint16_t ADC samples
 ```
 
 The ADC value range is 0 to 4095.
+
+## PC Tool
+
+`PC_Tool/OCS_Serial_Oscilloscope.exe` displays the USART1 binary stream as a waveform on Windows.
+
+Default serial settings:
+
+- Port: `COM3`
+- Baud rate: `921600`
+- Format: `8N1`
+
+To rebuild the PC tool, run `PC_Tool/build_pc_tool.bat`.

@@ -1,6 +1,8 @@
 Debug/
 Release/
 build/
+__pycache__/
+*.spec
 *.elf
 *.hex
 *.bin
