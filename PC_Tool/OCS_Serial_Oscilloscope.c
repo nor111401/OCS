@@ -375,7 +375,7 @@ static void DrawWaveform(HWND hwnd, HDC hdc)
     uint16_t local_latest;
 
     GetClientRect(hwnd, &client);
-    background = CreateSolidBrush(RGB(22, 26, 30));
+    background = CreateSolidBrush(RGB(248, 250, 252));
     FillRect(hdc, &client, background);
     DeleteObject(background);
 
@@ -387,9 +387,9 @@ static void DrawWaveform(HWND hwnd, HDC hdc)
         return;
     }
 
-    grid_pen = CreatePen(PS_SOLID, 1, RGB(30, 40, 50));
-    mid_pen = CreatePen(PS_SOLID, 1, RGB(48, 60, 72));
-    wave_pen = CreatePen(PS_SOLID, 2, RGB(0, 220, 150));
+    grid_pen = CreatePen(PS_SOLID, 1, RGB(210, 218, 228));
+    mid_pen = CreatePen(PS_SOLID, 1, RGB(170, 180, 195));
+    wave_pen = CreatePen(PS_SOLID, 2, RGB(0, 110, 200));
 
     old_pen = SelectObject(hdc, grid_pen);
     for (int i = 0; i <= 10; ++i) {
@@ -434,7 +434,7 @@ static void DrawWaveform(HWND hwnd, HDC hdc)
             }
         }
     } else {
-        SetTextColor(hdc, RGB(130, 150, 165));
+        SetTextColor(hdc, RGB(150, 160, 175));
         SetBkMode(hdc, TRANSPARENT);
         TextOutW(hdc, plot.left + (plot.right - plot.left) / 2 - 60, plot.top + (plot.bottom - plot.top) / 2, L"等待串口数据...", 9);
     }
@@ -444,7 +444,7 @@ static void DrawWaveform(HWND hwnd, HDC hdc)
         vref = 3.3;
     }
 
-    SetTextColor(hdc, RGB(180, 195, 210));
+    SetTextColor(hdc, RGB(80, 92, 108));
     SetBkMode(hdc, TRANSPARENT);
     for (int i = 0; i <= 4; ++i) {
         double voltage = vref * (4 - i) / 4.0;
@@ -453,7 +453,7 @@ static void DrawWaveform(HWND hwnd, HDC hdc)
         TextOutA(hdc, 8, y - 8, text, (int)strlen(text));
     }
 
-    SetTextColor(hdc, RGB(160, 175, 190));
+    SetTextColor(hdc, RGB(65, 78, 95));
     snprintf(
         text,
         sizeof(text),
@@ -530,9 +530,9 @@ static LRESULT CALLBACK WindowProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lp
     case WM_CTLCOLORSTATIC:
     {
         HDC hdc_static = (HDC)wparam;
-        SetTextColor(hdc_static, RGB(200, 210, 220));
-        SetBkColor(hdc_static, RGB(22, 26, 30));
-        SetDCBrushColor(hdc_static, RGB(22, 26, 30));
+        SetTextColor(hdc_static, RGB(45, 55, 70));
+        SetBkColor(hdc_static, RGB(248, 250, 252));
+        SetDCBrushColor(hdc_static, RGB(248, 250, 252));
         return (LRESULT)GetStockObject(DC_BRUSH);
     }
 
