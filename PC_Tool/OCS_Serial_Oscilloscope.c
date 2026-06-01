@@ -1,14 +1,17 @@
 #include <windows.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+#include <wchar.h>
 
-#define APP_CLASS_NAME "OCS_SERIAL_OSCILLOSCOPE"
+#define APP_CLASS_NAME L"OCS_SERIAL_OSCILLOSCOPE"
 #define ID_PORT_EDIT 1001
 #define ID_BAUD_EDIT 1002
 #define ID_VREF_EDIT 1003
 #define ID_START_BUTTON 1004
 #define ID_CLEAR_BUTTON 1005
+#define ID_REFRESH_BUTTON 1006
 #define ID_TIMER 1
 
 #define FRAME_MAX_BUFFER 8192
@@ -16,11 +19,12 @@
 #define ADC_MAX_VALUE 4095.0
 
 static HWND g_main_window;
-static HWND g_port_edit;
-static HWND g_baud_edit;
+static HWND g_port_combo;
+static HWND g_baud_combo;
 static HWND g_vref_edit;
 static HWND g_start_button;
 static HWND g_status_label;
+static HFONT g_font;
 
 static HANDLE g_serial = INVALID_HANDLE_VALUE;
 static HANDLE g_reader_thread = NULL;
@@ -34,9 +38,65 @@ static DWORD g_frame_count = 0;
 static double g_sample_rate = 0.0;
 static uint16_t g_latest_sample = 0;
 
-static void SetStatus(const char *text)
+static BOOL CALLBACK SetFontCallback(HWND child, LPARAM lparam)
 {
-    SetWindowTextA(g_status_label, text);
+    SendMessageW(child, WM_SETFONT, (WPARAM)lparam, TRUE);
+    return TRUE;
+}
+
+static void SetStatus(const wchar_t *text)
+{
+    SetWindowTextW(g_status_label, text);
+}
+
+static void FillBaudOptions(void)
+{
+    static const wchar_t *baud_rates[] = {
+        L"9600",
+        L"14400",
+        L"19200",
+        L"38400",
+        L"57600",
+        L"115200",
+        L"230400",
+        L"460800",
+        L"921600"
+    };
+
+    for (int i = 0; i < (int)(sizeof(baud_rates) / sizeof(baud_rates[0])); ++i) {
+        SendMessageW(g_baud_combo, CB_ADDSTRING, 0, (LPARAM)baud_rates[i]);
+    }
+    SendMessageW(g_baud_combo, CB_SETCURSEL, 8, 0);
+}
+
+static int FillPortOptions(void)
+{
+    int found = 0;
+    char port_name[16];
+    char target[256];
+    wchar_t port_text[16];
+
+    SendMessageW(g_port_combo, CB_RESETCONTENT, 0, 0);
+    for (int i = 1; i <= 32; ++i) {
+        snprintf(port_name, sizeof(port_name), "COM%d", i);
+        if (QueryDosDeviceA(port_name, target, sizeof(target)) != 0) {
+            swprintf(port_text, sizeof(port_text) / sizeof(port_text[0]), L"COM%d", i);
+            SendMessageW(g_port_combo, CB_ADDSTRING, 0, (LPARAM)port_text);
+            ++found;
+        }
+    }
+
+    if (found > 0) {
+        SendMessageW(g_port_combo, CB_SETCURSEL, 0, 0);
+        SetWindowTextW(g_start_button, L"开始");
+        EnableWindow(g_start_button, TRUE);
+        SetStatus(L"请选择串口");
+    } else {
+        EnableWindow(g_start_button, FALSE);
+        SetStatus(L"未检测到串口");
+    }
+
+    return found;
 }
 
 static void AddSamples(const uint16_t *samples, int count, double sample_rate)
@@ -217,7 +277,7 @@ static DWORD WINAPI ReaderThreadProc(LPVOID parameter)
         DWORD bytes_read = 0;
         BOOL ok = ReadFile(g_serial, chunk, sizeof(chunk), &bytes_read, NULL);
         if (!ok) {
-            PostMessageA(g_main_window, WM_APP + 1, 0, 0);
+            PostMessageW(g_main_window, WM_APP + 1, 0, 0);
             break;
         }
 
@@ -239,19 +299,32 @@ static void StartCapture(void)
 {
     char port[32];
     char baud_text[32];
-    char status[128];
+    wchar_t status[128];
     DWORD baud_rate;
+    LRESULT port_index;
+    LRESULT baud_index;
 
-    GetWindowTextA(g_port_edit, port, sizeof(port));
-    GetWindowTextA(g_baud_edit, baud_text, sizeof(baud_text));
+    port_index = SendMessageW(g_port_combo, CB_GETCURSEL, 0, 0);
+    baud_index = SendMessageW(g_baud_combo, CB_GETCURSEL, 0, 0);
+    if (port_index == CB_ERR) {
+        MessageBoxW(g_main_window, L"没有可用串口，请先插入设备。", L"串口错误", MB_ICONERROR);
+        return;
+    }
+    if (baud_index == CB_ERR) {
+        MessageBoxW(g_main_window, L"请选择波特率。", L"参数错误", MB_ICONERROR);
+        return;
+    }
+
+    SendMessageA(g_port_combo, CB_GETLBTEXT, (WPARAM)port_index, (LPARAM)port);
+    SendMessageA(g_baud_combo, CB_GETLBTEXT, (WPARAM)baud_index, (LPARAM)baud_text);
     baud_rate = (DWORD)strtoul(baud_text, NULL, 10);
     if (baud_rate == 0) {
-        MessageBoxA(g_main_window, "波特率必须是整数。", "参数错误", MB_ICONERROR);
+        MessageBoxW(g_main_window, L"波特率必须是整数。", L"参数错误", MB_ICONERROR);
         return;
     }
 
     if (!OpenSerialPort(port, baud_rate)) {
-        MessageBoxA(g_main_window, "打开串口失败，请检查 COM 号、权限和串口是否被占用。", "串口错误", MB_ICONERROR);
+        MessageBoxW(g_main_window, L"打开串口失败，请检查 COM 号、权限和串口是否被占用。", L"串口错误", MB_ICONERROR);
         return;
     }
 
@@ -261,13 +334,13 @@ static void StartCapture(void)
     if (!g_reader_thread) {
         InterlockedExchange(&g_running, 0);
         CloseSerialPort();
-        MessageBoxA(g_main_window, "创建读取线程失败。", "错误", MB_ICONERROR);
+        MessageBoxW(g_main_window, L"创建读取线程失败。", L"错误", MB_ICONERROR);
         return;
     }
 
-    snprintf(status, sizeof(status), "已连接 %s @ %lu 8N1", port, (unsigned long)baud_rate);
+    swprintf(status, sizeof(status) / sizeof(status[0]), L"已打开 %S @ %lu 8N1，等待数据", port, (unsigned long)baud_rate);
     SetStatus(status);
-    SetWindowTextA(g_start_button, "停止");
+    SetWindowTextW(g_start_button, L"停止");
 }
 
 static void StopCapture(void)
@@ -279,8 +352,8 @@ static void StopCapture(void)
         CloseHandle(g_reader_thread);
         g_reader_thread = NULL;
     }
-    SetWindowTextA(g_start_button, "开始");
-    SetStatus("已停止");
+    SetWindowTextW(g_start_button, L"开始");
+    SetStatus(L"已停止");
 }
 
 static void DrawWaveform(HWND hwnd, HDC hdc)
@@ -302,21 +375,21 @@ static void DrawWaveform(HWND hwnd, HDC hdc)
     uint16_t local_latest;
 
     GetClientRect(hwnd, &client);
-    background = CreateSolidBrush(RGB(16, 20, 24));
+    background = CreateSolidBrush(RGB(22, 26, 30));
     FillRect(hdc, &client, background);
     DeleteObject(background);
 
-    plot.left = 54;
+    plot.left = 60;
     plot.top = 54;
-    plot.right = client.right - 14;
-    plot.bottom = client.bottom - 34;
+    plot.right = client.right - 16;
+    plot.bottom = client.bottom - 36;
     if (plot.right <= plot.left || plot.bottom <= plot.top) {
         return;
     }
 
-    grid_pen = CreatePen(PS_SOLID, 1, RGB(38, 49, 58));
-    mid_pen = CreatePen(PS_SOLID, 1, RGB(58, 70, 80));
-    wave_pen = CreatePen(PS_SOLID, 2, RGB(72, 213, 151));
+    grid_pen = CreatePen(PS_SOLID, 1, RGB(30, 40, 50));
+    mid_pen = CreatePen(PS_SOLID, 1, RGB(48, 60, 72));
+    wave_pen = CreatePen(PS_SOLID, 2, RGB(0, 220, 150));
 
     old_pen = SelectObject(hdc, grid_pen);
     for (int i = 0; i <= 10; ++i) {
@@ -361,9 +434,9 @@ static void DrawWaveform(HWND hwnd, HDC hdc)
             }
         }
     } else {
-        SetTextColor(hdc, RGB(142, 160, 173));
+        SetTextColor(hdc, RGB(130, 150, 165));
         SetBkMode(hdc, TRANSPARENT);
-        TextOutA(hdc, plot.left + (plot.right - plot.left) / 2 - 60, plot.top + (plot.bottom - plot.top) / 2, "等待串口数据...", 15);
+        TextOutW(hdc, plot.left + (plot.right - plot.left) / 2 - 60, plot.top + (plot.bottom - plot.top) / 2, L"等待串口数据...", 9);
     }
 
     GetWindowTextA(g_vref_edit, vref_text, sizeof(vref_text));
@@ -371,7 +444,7 @@ static void DrawWaveform(HWND hwnd, HDC hdc)
         vref = 3.3;
     }
 
-    SetTextColor(hdc, RGB(220, 230, 238));
+    SetTextColor(hdc, RGB(180, 195, 210));
     SetBkMode(hdc, TRANSPARENT);
     for (int i = 0; i <= 4; ++i) {
         double voltage = vref * (4 - i) / 4.0;
@@ -380,6 +453,7 @@ static void DrawWaveform(HWND hwnd, HDC hdc)
         TextOutA(hdc, 8, y - 8, text, (int)strlen(text));
     }
 
+    SetTextColor(hdc, RGB(160, 175, 190));
     snprintf(
         text,
         sizeof(text),
@@ -401,16 +475,30 @@ static LRESULT CALLBACK WindowProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lp
 {
     switch (msg) {
     case WM_CREATE:
-        CreateWindowA("STATIC", "串口", WS_CHILD | WS_VISIBLE, 10, 14, 34, 22, hwnd, NULL, NULL, NULL);
-        g_port_edit = CreateWindowA("EDIT", "COM3", WS_CHILD | WS_VISIBLE | WS_BORDER | ES_AUTOHSCROLL, 48, 10, 78, 24, hwnd, (HMENU)ID_PORT_EDIT, NULL, NULL);
-        CreateWindowA("STATIC", "波特率", WS_CHILD | WS_VISIBLE, 138, 14, 48, 22, hwnd, NULL, NULL, NULL);
-        g_baud_edit = CreateWindowA("EDIT", "921600", WS_CHILD | WS_VISIBLE | WS_BORDER | ES_AUTOHSCROLL, 190, 10, 86, 24, hwnd, (HMENU)ID_BAUD_EDIT, NULL, NULL);
-        CreateWindowA("STATIC", "Vref", WS_CHILD | WS_VISIBLE, 290, 14, 36, 22, hwnd, NULL, NULL, NULL);
-        g_vref_edit = CreateWindowA("EDIT", "3.3", WS_CHILD | WS_VISIBLE | WS_BORDER | ES_AUTOHSCROLL, 328, 10, 52, 24, hwnd, (HMENU)ID_VREF_EDIT, NULL, NULL);
-        g_start_button = CreateWindowA("BUTTON", "开始", WS_CHILD | WS_VISIBLE, 394, 9, 64, 26, hwnd, (HMENU)ID_START_BUTTON, NULL, NULL);
-        CreateWindowA("BUTTON", "清空", WS_CHILD | WS_VISIBLE, 466, 9, 64, 26, hwnd, (HMENU)ID_CLEAR_BUTTON, NULL, NULL);
-        g_status_label = CreateWindowA("STATIC", "未连接", WS_CHILD | WS_VISIBLE, 550, 14, 360, 22, hwnd, NULL, NULL, NULL);
-        SetTimer(hwnd, ID_TIMER, 33, NULL);
+        g_font = CreateFontW(
+            -12, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
+            DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
+            CLEARTYPE_QUALITY, DEFAULT_PITCH, L"Segoe UI"
+        );
+
+        CreateWindowW(L"STATIC", L"串口", WS_CHILD | WS_VISIBLE, 14, 16, 32, 22, hwnd, NULL, NULL, NULL);
+        g_port_combo = CreateWindowW(L"COMBOBOX", NULL, WS_CHILD | WS_VISIBLE | CBS_DROPDOWNLIST | WS_VSCROLL, 54, 12, 82, 200, hwnd, (HMENU)ID_PORT_EDIT, NULL, NULL);
+        CreateWindowW(L"STATIC", L"波特率", WS_CHILD | WS_VISIBLE, 150, 16, 42, 22, hwnd, NULL, NULL, NULL);
+        g_baud_combo = CreateWindowW(L"COMBOBOX", NULL, WS_CHILD | WS_VISIBLE | CBS_DROPDOWNLIST | WS_VSCROLL, 198, 12, 90, 200, hwnd, (HMENU)ID_BAUD_EDIT, NULL, NULL);
+        CreateWindowW(L"STATIC", L"Vref", WS_CHILD | WS_VISIBLE, 306, 16, 30, 22, hwnd, NULL, NULL, NULL);
+        g_vref_edit = CreateWindowW(L"EDIT", L"3.3", WS_CHILD | WS_VISIBLE | WS_BORDER | ES_AUTOHSCROLL, 340, 12, 54, 24, hwnd, (HMENU)ID_VREF_EDIT, NULL, NULL);
+        g_start_button = CreateWindowW(L"BUTTON", L"开始", WS_CHILD | WS_VISIBLE, 410, 11, 68, 28, hwnd, (HMENU)ID_START_BUTTON, NULL, NULL);
+        CreateWindowW(L"BUTTON", L"清空", WS_CHILD | WS_VISIBLE, 488, 11, 68, 28, hwnd, (HMENU)ID_CLEAR_BUTTON, NULL, NULL);
+        CreateWindowW(L"BUTTON", L"刷新串口", WS_CHILD | WS_VISIBLE, 566, 11, 82, 28, hwnd, (HMENU)ID_REFRESH_BUTTON, NULL, NULL);
+        g_status_label = CreateWindowW(L"STATIC", L"就绪", WS_CHILD | WS_VISIBLE, 662, 16, 340, 22, hwnd, NULL, NULL, NULL);
+
+        if (g_font) {
+            EnumChildWindows(hwnd, SetFontCallback, (LPARAM)g_font);
+        }
+
+        FillBaudOptions();
+        FillPortOptions();
+        SetTimer(hwnd, ID_TIMER, 50, NULL);
         return 0;
 
     case WM_COMMAND:
@@ -426,38 +514,72 @@ static LRESULT CALLBACK WindowProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lp
             ClearSamples();
             return 0;
         }
+        if (LOWORD(wparam) == ID_REFRESH_BUTTON) {
+            FillPortOptions();
+            return 0;
+        }
         break;
 
     case WM_TIMER:
         InvalidateRect(hwnd, NULL, FALSE);
         return 0;
 
+    case WM_ERASEBKGND:
+        return TRUE;
+
+    case WM_CTLCOLORSTATIC:
+    {
+        HDC hdc_static = (HDC)wparam;
+        SetTextColor(hdc_static, RGB(200, 210, 220));
+        SetBkColor(hdc_static, RGB(22, 26, 30));
+        SetDCBrushColor(hdc_static, RGB(22, 26, 30));
+        return (LRESULT)GetStockObject(DC_BRUSH);
+    }
+
     case WM_PAINT: {
         PAINTSTRUCT ps;
+        RECT client;
         HDC hdc = BeginPaint(hwnd, &ps);
-        DrawWaveform(hwnd, hdc);
+        GetClientRect(hwnd, &client);
+
+        HDC mem_dc = CreateCompatibleDC(hdc);
+        HBITMAP mem_bmp = CreateCompatibleBitmap(hdc, client.right, client.bottom);
+        HBITMAP old_bmp = SelectObject(mem_dc, mem_bmp);
+
+        DrawWaveform(hwnd, mem_dc);
+
+        BitBlt(hdc, 0, 0, client.right, client.bottom, mem_dc, 0, 0, SRCCOPY);
+
+        SelectObject(mem_dc, old_bmp);
+        DeleteObject(mem_bmp);
+        DeleteDC(mem_dc);
+
         EndPaint(hwnd, &ps);
         return 0;
     }
 
     case WM_APP + 1:
         StopCapture();
-        MessageBoxA(hwnd, "串口读取失败，连接已停止。", "串口错误", MB_ICONERROR);
+        MessageBoxW(hwnd, L"串口读取失败，连接已停止。", L"串口错误", MB_ICONERROR);
         return 0;
 
     case WM_DESTROY:
         StopCapture();
         KillTimer(hwnd, ID_TIMER);
+        if (g_font) {
+            DeleteObject(g_font);
+            g_font = NULL;
+        }
         PostQuitMessage(0);
         return 0;
     }
 
-    return DefWindowProcA(hwnd, msg, wparam, lparam);
+    return DefWindowProcW(hwnd, msg, wparam, lparam);
 }
 
 int WINAPI WinMain(HINSTANCE instance, HINSTANCE previous, LPSTR command_line, int show_command)
 {
-    WNDCLASSA wc;
+    WNDCLASSW wc;
     MSG msg;
     (void)previous;
     (void)command_line;
@@ -471,19 +593,19 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE previous, LPSTR command_line, i
     wc.hCursor = LoadCursor(NULL, IDC_ARROW);
     wc.hbrBackground = (HBRUSH)(COLOR_WINDOW + 1);
 
-    if (!RegisterClassA(&wc)) {
-        MessageBoxA(NULL, "窗口类注册失败。", "错误", MB_ICONERROR);
+    if (!RegisterClassW(&wc)) {
+        MessageBoxW(NULL, L"窗口类注册失败。", L"错误", MB_ICONERROR);
         return 1;
     }
 
-    g_main_window = CreateWindowA(
+    g_main_window = CreateWindowW(
         APP_CLASS_NAME,
-        "OCS Serial Oscilloscope",
+        L"OCS 串口示波器",
         WS_OVERLAPPEDWINDOW,
         CW_USEDEFAULT,
         CW_USEDEFAULT,
-        980,
-        560,
+        1020,
+        580,
         NULL,
         NULL,
         instance,
@@ -491,7 +613,7 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE previous, LPSTR command_line, i
     );
 
     if (!g_main_window) {
-        MessageBoxA(NULL, "窗口创建失败。", "错误", MB_ICONERROR);
+        MessageBoxW(NULL, L"窗口创建失败。", L"错误", MB_ICONERROR);
         DeleteCriticalSection(&g_sample_lock);
         return 1;
     }
@@ -499,9 +621,9 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE previous, LPSTR command_line, i
     ShowWindow(g_main_window, show_command);
     UpdateWindow(g_main_window);
 
-    while (GetMessageA(&msg, NULL, 0, 0) > 0) {
+    while (GetMessageW(&msg, NULL, 0, 0) > 0) {
         TranslateMessage(&msg);
-        DispatchMessageA(&msg);
+        DispatchMessageW(&msg);
     }
 
     DeleteCriticalSection(&g_sample_lock);
